@@ -627,6 +627,10 @@ class TokenStream implements Parser.CurrentPositionReporter {
         return (char) quoteChar;
     }
 
+    final boolean stringHasEscape() {
+        return stringHasEscape;
+    }
+
     final double getNumber() {
         return number;
     }
@@ -982,6 +986,7 @@ class TokenStream implements Parser.CurrentPositionReporter {
                 // building it out of a StringBuffer.
 
                 quoteChar = c;
+                stringHasEscape = false;
                 stringBufferTop = 0;
 
                 c = getCharIgnoreLineEnd(false);
@@ -1016,6 +1021,7 @@ class TokenStream implements Parser.CurrentPositionReporter {
                     if (c == '\\') {
                         // We've hit an escaped character
                         int escapeVal;
+                        stringHasEscape = true;
 
                         c = getChar();
                         switch (c) {
@@ -2506,6 +2512,8 @@ class TokenStream implements Parser.CurrentPositionReporter {
 
     // delimiter for last string literal scanned
     private int quoteChar;
+    // whether it had an escape sequence or a line continuation
+    private boolean stringHasEscape;
 
     private char[] stringBuffer = new char[128];
     private int stringBufferTop;

@@ -142,6 +142,7 @@ public class Parser {
     private LabeledStatement currentLabel;
     private boolean inDestructuringAssignment;
     protected boolean inUseStrictDirective;
+    private boolean lastStringHasEscape;
 
     // The following are per function variables and should be saved/restored
     // during function parsing.  See PerFunctionVariables class below.
@@ -797,6 +798,7 @@ public class Parser {
                         case Token.FUNCTION:
                             consumeToken();
                             n = function(FunctionNode.FUNCTION_STATEMENT);
+                            inDirectivePrologue = false;
                             break;
                         default:
                             n = statement();
@@ -811,6 +813,9 @@ public class Parser {
                                     // "use strict" not allowed with non-simple params
                                     if (fnNode.hasRestParameter()) {
                                         reportError("msg.rest.param.use.strict");
+                                    }
+                                    if (!inUseStrictDirective) {
+                                        checkStrictFunctionHeader(fnNode, isArrow);
                                     }
                                     inUseStrictDirective = true;
                                     fnNode.setInStrictMode(true);
@@ -835,11 +840,56 @@ public class Parser {
         return pn;
     }
 
-    private static String getDirective(AstNode n) {
+    // The name and the parameters were read before the "use strict" directive of the body
+    private void checkStrictFunctionHeader(FunctionNode fnNode, boolean isArrow) {
+        Name name = fnNode.getFunctionName();
+        if (name != null) {
+            checkStrictIdentifier(name);
+        }
+        Set<String> paramNames = new HashSet<>();
+        for (AstNode param : fnNode.getParams()) {
+            if (param instanceof Name) {
+                Name paramName = (Name) param;
+                checkStrictIdentifier(paramName);
+                // arrow functions report duplicates when the parameters are read
+                if (!paramNames.add(paramName.getIdentifier()) && !isArrow) {
+                    addErrorAt(paramName, "msg.dup.param.strict");
+                }
+            }
+        }
+    }
+
+    private void checkStrictIdentifier(Name name) {
+        String id = name.getIdentifier();
+        int version = compilerEnv.getLanguageVersion();
+        if ("eval".equals(id)
+                || "arguments".equals(id)
+                || (TokenStream.isKeyword(id, version, true)
+                        && !TokenStream.isKeyword(id, version, false))) {
+            addErrorAt(name, "msg.bad.id.strict");
+        }
+    }
+
+    private void addErrorAt(Name name, String messageId) {
+        int pos = name.getAbsolutePosition();
+        int end = pos + name.getLength();
+        int[] linep = new int[2];
+        // with a Reader the positions are not reliable and can be past the cursor
+        String line = end <= ts.getCursor() ? ts.getLine(end, linep) : null;
+        if (linep[0] == name.getLineno()) {
+            addError(messageId, name.getIdentifier(), pos, end - pos, linep[0], line, linep[1]);
+        } else {
+            // no line information available, report error at current line
+            addError(messageId, name.getIdentifier(), pos, end - pos);
+        }
+    }
+
+    private String getDirective(AstNode n) {
         if (n instanceof ExpressionStatement) {
             AstNode e = ((ExpressionStatement) n).getExpression();
             if (e instanceof StringLiteral) {
-                return ((StringLiteral) e).getValue();
+                // with an escape sequence or a line continuation it is a different directive
+                return lastStringHasEscape ? "" : ((StringLiteral) e).getValue();
             }
         }
         return null;
@@ -4750,6 +4800,7 @@ public class Parser {
         s.setLineColumnNumber(lineNumber(), columnNumber());
         s.setValue(ts.getString());
         s.setQuoteCharacter(ts.getQuoteChar());
+        lastStringHasEscape = ts.stringHasEscape();
         return s;
     }
 

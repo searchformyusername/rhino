@@ -7,6 +7,7 @@ package org.mozilla.javascript.tests;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.IOException;
+import java.io.StringReader;
 import java.util.List;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -1430,6 +1431,74 @@ public class ParserTest {
         expectParseErrors(
                 "'use strict';(function(eval) {})();",
                 "\"eval\" is not a valid identifier for this use in strict mode.");
+    }
+
+    @Test
+    public void strictBodyDuplicateParams() {
+        String[] errors = {"Parameter \"a\" already declared in this function."};
+        String[] warnings = {"Duplicate parameter name \"a\"."};
+        parse("function f(a, a) { 'use strict'; }", errors, warnings, false);
+        parse("'use strict'; function f(a, a) { 'use strict'; }", errors, warnings, false);
+        parse("function f(a, a) { 'use\\x20strict'; 'use strict'; }", errors, warnings, false);
+        parse("function f(a, a) { 'use strict'\n'a\\x20b' }", errors, warnings, false);
+        environment.setLanguageVersion(Context.VERSION_ES6);
+        parse("(a, a) => { 'use strict'; }", errors, warnings, false);
+        parse("function f([b], a, a) { 'use strict'; }", errors, warnings, false);
+    }
+
+    @Test
+    public void strictBodyErrorPosition() {
+        String source = "function f(a,\n a) {\n 'use strict';\n}";
+        try (Context cx = Context.enter()) {
+            cx.compileString(source, "", 1, null);
+            fail("Expected an EvaluatorException");
+        } catch (EvaluatorException e) {
+            assertEquals(2, e.lineNumber());
+            assertEquals(" a) {", e.lineSource());
+            assertEquals(2, e.columnNumber());
+        }
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void strictBodyErrorPositionFromReader() throws IOException {
+        // the token stream of a Reader no longer has the line of the parameters
+        String comments = "//\n".repeat(200);
+        String[] sources = {
+            "function f(a, a) {\n" + comments + "'use strict'; }",
+            comments + "function f(a, a) {\n'use strict'; }"
+        };
+        for (String source : sources) {
+            try {
+                new Parser(environment).parse(new StringReader(source), null, 1);
+                fail("Expected an EvaluatorException");
+            } catch (EvaluatorException e) {
+                assertEquals(202, e.lineNumber());
+            }
+        }
+    }
+
+    @Test
+    public void notUseStrictDirective() {
+        String[] warnings = {"Duplicate parameter name \"a\"."};
+        parse("function f(a, a) { function g() {} 'use strict'; }", null, warnings, false);
+        parse("function f(a, a) { 'use\\x20strict'; }", null, warnings, false);
+        parse("function f(a, a) { 'use \\\nstrict'; }", null, warnings, false);
+    }
+
+    @Test
+    public void strictBodyInvalidIdentifiers() {
+        expectParseErrors(
+                "function f(eval) { 'use strict'; }",
+                "\"eval\" is not a valid identifier for this use in strict mode.");
+        expectParseErrors(
+                "function arguments() { 'use strict'; }",
+                "\"arguments\" is not a valid identifier for this use in strict mode.");
+        environment.setLanguageVersion(Context.VERSION_ES6);
+        expectParseErrors(
+                "function f(static) { 'use strict'; }",
+                "\"static\" is not a valid identifier for this use in strict mode.");
+        parse("function f(undefined) { 'use strict'; }");
     }
 
     @Test
