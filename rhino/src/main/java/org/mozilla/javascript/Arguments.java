@@ -205,10 +205,11 @@ class Arguments extends ScriptableObject {
 
     @Override
     public boolean delete(int index) {
-        if (0 <= index && index < args.length) {
+        boolean deleted = super.delete(index);
+        if (deleted && 0 <= index && index < args.length) {
             removeArg(index);
         }
-        return super.delete(index);
+        return deleted;
     }
 
     @Override
@@ -261,11 +262,7 @@ class Arguments extends ScriptableObject {
             return super.getOwnPropertyDescriptor(cx, id);
         }
 
-        double d = ScriptRuntime.toNumber(id);
-        int index = (int) d;
-        if (d != index) {
-            return super.getOwnPropertyDescriptor(cx, id);
-        }
+        int index = ScriptRuntime.toStringIdOrIndex(id).index;
         Object value = arg(index);
         if (value == NOT_FOUND) {
             return super.getOwnPropertyDescriptor(cx, id);
@@ -284,29 +281,37 @@ class Arguments extends ScriptableObject {
     @Override
     protected boolean defineOwnProperty(
             Context cx, Object id, DescriptorInfo desc, boolean checkValid) {
-        super.defineOwnProperty(cx, id, desc, checkValid);
-        if (ScriptRuntime.isSymbol(id)) {
-            return true;
+        int index = ScriptRuntime.isSymbol(id) ? -1 : ScriptRuntime.toStringIdOrIndex(id).index;
+        if (arg(index) == NOT_FOUND) {
+            return super.defineOwnProperty(cx, id, desc, checkValid);
         }
 
-        double d = ScriptRuntime.toNumber(id);
-        int index = (int) d;
-        if (d != index) return true;
-
-        Object value = arg(index);
-        if (value == NOT_FOUND) return true;
+        Object value = get(index, this);
+        if (!super.has(index, this)) {
+            // No slot yet: create it with the current attributes, which desc may leave out
+            super.defineOwnProperty(cx, id, new DescriptorInfo(true, true, true, value), false);
+        }
+        boolean readOnly = desc.hasWritable() && isFalse(desc.writable);
+        if (readOnly && !desc.hasValue()) {
+            desc =
+                    new DescriptorInfo(
+                            desc.enumerable,
+                            desc.writable,
+                            desc.configurable,
+                            NOT_FOUND,
+                            NOT_FOUND,
+                            value);
+        }
+        super.defineOwnProperty(cx, id, desc, checkValid);
 
         if (desc.isAccessorDescriptor()) {
             removeArg(index);
             return true;
         }
-
-        Object newValue = desc.value;
-        if (newValue == NOT_FOUND) return true;
-
-        replaceArg(index, newValue);
-
-        if (isFalse(desc.writable)) {
+        if (desc.hasValue()) {
+            replaceArg(index, desc.value);
+        }
+        if (readOnly) {
             removeArg(index);
         }
         return true;

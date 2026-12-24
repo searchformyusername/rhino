@@ -152,6 +152,28 @@ public class LambdaAccessorSlotTest {
     }
 
     @Test
+    public void testRedefineAsDataPropertyWithoutValue() {
+        Utils.runWithAllModes(
+                cx -> {
+                    TopLevel scope = cx.initStandardObjects();
+                    StatusHolder.init(scope)
+                            .definePrototypeProperty(
+                                    cx, "status", (thisObj) -> self(thisObj).getStatus(), DONTENUM);
+
+                    Object result =
+                            cx.evaluateString(
+                                    scope,
+                                    "Object.defineProperty(StatusHolder.prototype, 'status', { writable: true });"
+                                            + "StatusHolder.prototype.status",
+                                    "source",
+                                    1,
+                                    null);
+                    assertEquals(Undefined.instance, result);
+                    return null;
+                });
+    }
+
+    @Test
     public void testWhenNoSetterDefined_InStrictMode_WillThrowException() {
         Utils.runWithAllModes(
                 cx -> {

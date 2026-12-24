@@ -1622,16 +1622,23 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
 
             return ((BuiltInSlot<?>) aSlot).applyNewDescriptor(id, desc, checkValid, key, index);
         } else {
+            PropDescValueSetter valueSetter = ScriptableObject::setSlotValue;
+            if (aSlot instanceof LambdaSlot && desc.isDataDescriptor() && !desc.hasValue()) {
+                // The regular slot that replaces a lambda slot keeps its value. The getter is
+                // called here, as it must not run inside the compound operation.
+                Object value = aSlot.getValue(this);
+                valueSetter =
+                        (owner, info, k, existing, map, slot, result) -> {
+                            slot = setSlotValue(owner, info, k, existing, map, slot, result);
+                            if (existing instanceof LambdaSlot && slot != existing) {
+                                slot.value = value;
+                            }
+                            return slot;
+                        };
+            }
             try (var map = startCompoundOp(true)) {
                 return defineOrdinaryProperty(
-                        ScriptableObject::setSlotValue,
-                        this,
-                        map,
-                        id,
-                        desc,
-                        checkValid,
-                        key,
-                        index);
+                        valueSetter, this, map, id, desc, checkValid, key, index);
             }
         }
     }
@@ -1799,9 +1806,14 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
                                         info.configurable);
                     } else {
                         slot = existing;
+                        attributes = existing.getAttributes();
+                        if (existing.isSetterSlot() && info.isDataDescriptor()) {
+                            // [[Writable]] of the new data property starts from its default
+                            attributes |= READONLY;
+                        }
                         attributes =
                                 applyDescriptorToAttributeBitset(
-                                        existing.getAttributes(),
+                                        attributes,
                                         info.enumerable,
                                         info.writable,
                                         info.configurable);
@@ -1874,7 +1886,7 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
 
             if (info.value != NOT_FOUND) {
                 slot.value = info.value;
-            } else if (existing == null) {
+            } else if (existing == null || (existing.isSetterSlot() && info.isDataDescriptor())) {
                 // Ensure we don't get a zombie value if we have switched a lot
                 slot.value = Undefined.instance;
             }
@@ -2093,7 +2105,8 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
             if ((current.getAttributes() & PERMANENT) != 0) {
                 if (isTrue(info.configurable))
                     throw ScriptRuntime.typeErrorById("msg.change.configurable.false.to.true", id);
-                if (((current.getAttributes() & DONTENUM) == 0) != isTrue(info.enumerable))
+                if (info.enumerable != NOT_FOUND
+                        && ((current.getAttributes() & DONTENUM) == 0) != isTrue(info.enumerable))
                     throw ScriptRuntime.typeErrorById(
                             "msg.change.enumerable.with.configurable.false", id);
                 boolean isData = info.isDataDescriptor();
@@ -2102,6 +2115,9 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
                 if (!isData && !isAccessor) {
                     // no further validation required for generic descriptor
                 } else if (isData) {
+                    if (current.isSetterSlot())
+                        throw ScriptRuntime.typeErrorById(
+                                "msg.change.property.accessor.to.data.with.configurable.false", id);
                     if ((current.getAttributes() & READONLY) != 0) {
                         if (isTrue(info.writable))
                             throw ScriptRuntime.typeErrorById(

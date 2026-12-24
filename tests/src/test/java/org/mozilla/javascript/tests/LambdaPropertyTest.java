@@ -125,7 +125,39 @@ public class LambdaPropertyTest {
         // Define again -- should fail
         cx.evaluateString(
                 global,
-                "assertThrows(() => { Object.defineProperty(o, 'val', { value: 2 }); });",
+                "assertThrows(() => {"
+                        + " Object.defineProperty(o, 'val', { value: 2, configurable: true }); });",
+                "test.js",
+                1,
+                null);
+
+        // The property is writable, so a new value is allowed
+        cx.evaluateString(
+                global,
+                "Object.defineProperty(o, 'val', { value: 3 });" + "assertEquals(3, o.val);",
+                "test.js",
+                1,
+                null);
+        assertEquals(2, state.val);
+    }
+
+    @Test
+    public void redefinePropertyWithoutValue() {
+        ScriptableObject testObj = (ScriptableObject) cx.newObject(global);
+        ScriptableObject.defineProperty(global, "o", testObj, 0);
+
+        SomeState state = new SomeState();
+        state.val = 2;
+        testObj.defineProperty(
+                "val",
+                () -> state.val,
+                (Object newVal) -> state.val = ScriptRuntime.toInt32(newVal),
+                ScriptableObject.PERMANENT);
+
+        // The value stays when the descriptor has none
+        cx.evaluateString(
+                global,
+                "Object.defineProperty(o, 'val', { writable: false });" + "assertEquals(2, o.val);",
                 "test.js",
                 1,
                 null);
